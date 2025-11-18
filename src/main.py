@@ -50,7 +50,7 @@ def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--debug-overlays",
         action="store_true",
-        help="Save debug overlay images with detected panel boxes.",
+        help="Save additional debug overlay images (overlay images are always saved to 'overlays' directory).",
     )
     parser.add_argument(
         "--debug-dir",
@@ -126,6 +126,16 @@ def main(argv: List[str] | None = None) -> int:
             )
         )
 
+        # Always create overlay images with detected panels and numbers
+        overlay_dir = output_path.parent / "overlays"
+        overlay_dir.mkdir(parents=True, exist_ok=True)
+        overlay_img = panel_detection.draw_panel_overlay(
+            image=image,
+            panels=panels_with_order,
+        )
+        overlay_path = overlay_dir / f"page_{page_index:03d}_overlay.png"
+        io_utils.save_image(overlay_path, overlay_img)
+
         if args.debug_overlays:
             debug_dir = (
                 Path(args.debug_dir)
@@ -133,12 +143,8 @@ def main(argv: List[str] | None = None) -> int:
                 else output_path.parent / "debug_overlays"
             )
             debug_dir.mkdir(parents=True, exist_ok=True)
-            debug_img = panel_detection.draw_panel_overlay(
-                image=image,
-                panels=panels_with_order,
-            )
             debug_path = debug_dir / f"page_{page_index:03d}.png"
-            io_utils.save_image(debug_path, debug_img)
+            io_utils.save_image(debug_path, overlay_img)
 
     try:
         io_utils.write_json(
@@ -152,6 +158,7 @@ def main(argv: List[str] | None = None) -> int:
         return 1
 
     print(f"[INFO] JSON written to {output_path}")
+    print(f"[INFO] Overlay images with panel numbers saved to {output_path.parent / 'overlays'}")
 
     if args.viewer:
         print("[INFO] Launching viewer. Press 'n'/'p' or arrow keys to navigate, 'q' to quit.")

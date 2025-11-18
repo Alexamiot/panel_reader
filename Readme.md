@@ -7,18 +7,25 @@ The tool supports:
 - Folders of images
 - Multi-page PDFs (via PyMuPDF)
 
-No deep learning is used; panel detection relies purely on classical computer vision (OpenCV).
+**Panel Detection Algorithm:**
+- Uses adaptive thresholding for better local contrast handling
+- Combines edge detection with morphological operations
+- Filters contours by rectangularity to identify panel-like regions
+- Includes fallback methods using line detection and grid-based approaches
+- No deep learning required; purely classical computer vision (OpenCV)
 
 ---
 
 ## Features
 
-- Panel detection on each page (bounding boxes + confidence score).
+- **Improved panel detection** using adaptive thresholding, edge detection, and morphological operations
+- Panel detection on each page (bounding boxes + confidence score) with fallback methods
 - Reading mode:
   - `comic`: left-to-right, top-to-bottom.
   - `manga`: right-to-left, top-to-bottom.
   - `auto`: per-page naive heuristic.
 - JSON export with all pages and panels in reading order.
+- Automatic overlay images showing detected panels with reading order numbers.
 - Optional debug overlays (images with detected boxes drawn).
 - Minimal OpenCV viewer that zooms into each panel in sequence.
 
@@ -39,4 +46,8 @@ pip install -r requirements.txt
 
 ## USAGE
 
-python -m src.main --input ./examples/asterix_test.png --mode auto --output page_panels.json --debug-overlays
+python -m src.main --input ./examples/asterix_test.png --mode auto --output page_panels.json
+
+This will:
+- Generate a JSON file with panel detection results
+- Create overlay images in an 'overlays' directory showing detected panels with reading order numbers

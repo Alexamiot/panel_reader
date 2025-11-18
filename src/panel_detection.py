@@ -31,17 +31,15 @@ def guess_page_mode(image: np.ndarray) -> str:
 
 def detect_panels(image: np.ndarray, page_index: int) -> List[Panel]:
     """
-    Detect panel regions on a single page image using classical CV.
+    Detect panel regions on a single page image using improved classical CV.
 
     Steps:
-    - Grayscale
-    - Gaussian blur
-    - Otsu threshold
-    - Invert binary mask
-    - Morphological closing to connect borders
-    - External contour extraction
-    - Filter by area and aspect ratio
-    - Merge highly overlapping boxes
+    - Grayscale conversion
+    - Adaptive thresholding to handle varying lighting
+    - Morphological operations to clean up and separate panels
+    - Contour detection with improved filtering
+    - Panel border detection using edge analysis
+    - Merge overlapping boxes
 
     Returns:
         List of Panel instances without reading order set.
@@ -49,22 +47,36 @@ def detect_panels(image: np.ndarray, page_index: int) -> List[Panel]:
     height, width = image.shape[:2]
     image_area = float(width * height)
 
+    # Convert to grayscale
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
 
-    _, thresh = cv2.threshold(
-        blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
+    # Apply adaptive thresholding instead of global Otsu for better local contrast handling
+    thresh = cv2.adaptiveThreshold(
+        gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 11, 2
     )
-    # Invert: panels (white) become foreground
-    inv = cv2.bitwise_not(thresh)
 
-    kernel = cv2.getStructuringElement(
-        cv2.MORPH_RECT, (MORPH_KERNEL_SIZE, MORPH_KERNEL_SIZE)
-    )
-    closed = cv2.morphologyEx(inv, cv2.MORPH_CLOSE, kernel, iterations=1)
+    # Additional morphological operations to better separate panels
+    kernel_small = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+    kernel_large = cv2.getStructuringElement(cv2.MORPH_RECT, (MORPH_KERNEL_SIZE, MORPH_KERNEL_SIZE))
+
+    # Clean up noise
+    opened = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel_small, iterations=1)
+    # Close gaps in panel borders
+    closed = cv2.morphologyEx(opened, cv2.MORPH_CLOSE, kernel_large, iterations=2)
+
+    # Try to detect panel borders using edge detection
+    edges = cv2.Canny(gray, 50, 150)
+    # Dilate edges to make borders thicker
+    edges_dilated = cv2.dilate(edges, kernel_small, iterations=1)
+
+    # Combine threshold result with edge information
+    combined = cv2.bitwise_or(closed, edges_dilated)
+
+    # Fill holes in detected regions
+    filled = cv2.morphologyEx(combined, cv2.MORPH_CLOSE, kernel_large, iterations=1)
 
     contours, _ = cv2.findContours(
-        closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        filled, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
     )
 
     raw_boxes: List[Tuple[int, int, int, int, float]] = []
@@ -73,15 +85,33 @@ def detect_panels(image: np.ndarray, page_index: int) -> List[Panel]:
         x, y, w, h = cv2.boundingRect(cnt)
         area = float(w * h)
 
-        if area / image_area < MIN_PANEL_AREA_RATIO:
+        # More lenient area filtering - panels can be smaller
+        if area / image_area < 0.01:  # Reduced from 0.02
             continue
 
+        # Skip very small regions that are likely noise
+        if w < 20 or h < 20:
+            continue
+
+        # More lenient aspect ratio - allow more rectangular shapes
         aspect_ratio = max(w, h) / (min(w, h) + 1e-6)
-        if aspect_ratio < MIN_PANEL_ASPECT_RATIO:
+        if aspect_ratio > 8.0:  # Allow very thin panels but not too extreme
             continue
 
-        confidence = min(1.0, area / image_area * 2.0)
+        # Check if the contour is reasonably rectangular (panel-like)
+        perimeter = cv2.arcLength(cnt, True)
+        if perimeter > 0:
+            rectangularity = 4 * np.pi * area / (perimeter * perimeter)
+            if rectangularity < 0.3:  # Skip non-rectangular shapes
+                continue
+
+        # Calculate confidence based on rectangularity and size
+        confidence = min(1.0, rectangularity * (area / image_area) * 3.0)
         raw_boxes.append((x, y, w, h, confidence))
+
+    # If no panels found with the main method, try a fallback approach
+    if not raw_boxes:
+        raw_boxes = _fallback_panel_detection(gray, image_area)
 
     merged_boxes = _merge_overlapping_boxes(raw_boxes)
 
@@ -100,6 +130,95 @@ def detect_panels(image: np.ndarray, page_index: int) -> List[Panel]:
         )
 
     return panels
+
+
+def _fallback_panel_detection(gray: np.ndarray, image_area: float) -> List[Tuple[int, int, int, int, float]]:
+    """
+    Fallback panel detection using line detection to find panel borders.
+    """
+    # Use Hough line detection to find straight lines (panel borders)
+    edges = cv2.Canny(gray, 50, 150)
+    lines = cv2.HoughLinesP(edges, 1, np.pi/180, threshold=50, minLineLength=50, maxLineGap=10)
+
+    if lines is None:
+        return []
+
+    # Extract horizontal and vertical lines
+    h_lines = []
+    v_lines = []
+
+    for line in lines:
+        x1, y1, x2, y2 = line[0]
+        if abs(y2 - y1) < abs(x2 - x1):  # More horizontal
+            h_lines.append((min(y1, y2), max(y1, y2), min(x1, x2), max(x1, x2)))
+        else:  # More vertical
+            v_lines.append((min(x1, x2), max(x1, x2), min(y1, y2), max(y1, y2)))
+
+    # Find intersections to create panel regions
+    boxes = []
+    height, width = gray.shape
+
+    # Simple grid-based approach: divide page into potential panel regions
+    # This is a basic fallback when line detection doesn't work well
+    if len(h_lines) >= 2 and len(v_lines) >= 2:
+        # Sort lines
+        h_lines.sort(key=lambda x: x[0])  # Sort by y position
+        v_lines.sort(key=lambda x: x[0])  # Sort by x position
+
+        # Create panels from line intersections
+        for i in range(len(h_lines) - 1):
+            for j in range(len(v_lines) - 1):
+                y1 = h_lines[i][1]
+                y2 = h_lines[i+1][0]
+                x1 = v_lines[j][1]
+                x2 = v_lines[j+1][0]
+
+                w = x2 - x1
+                h = y2 - y1
+
+                if w > 50 and h > 50 and w * h / image_area > 0.05:
+                    boxes.append((x1, y1, w, h, 0.5))
+
+    # If line-based approach fails, try a simple grid division
+    if not boxes:
+        boxes = _grid_based_detection(width, height, image_area)
+
+    return boxes
+
+
+def _grid_based_detection(width: int, height: int, image_area: float) -> List[Tuple[int, int, int, int, float]]:
+    """
+    Simple grid-based panel detection as last resort.
+    """
+    boxes = []
+
+    # Try different grid layouts
+    layouts = [
+        (2, 2),  # 2x2 grid
+        (1, 3),  # 1 row, 3 columns
+        (3, 1),  # 3 rows, 1 column
+        (2, 3),  # 2x3 grid
+        (3, 2),  # 3x2 grid
+    ]
+
+    for rows, cols in layouts:
+        panel_width = width // cols
+        panel_height = height // rows
+
+        for r in range(rows):
+            for c in range(cols):
+                x = c * panel_width
+                y = r * panel_height
+                w = panel_width if c < cols - 1 else width - x
+                h = panel_height if r < rows - 1 else height - y
+
+                if w * h / image_area > 0.08:  # Only include reasonably sized panels
+                    boxes.append((x, y, w, h, 0.3))
+
+        if boxes:  # If this layout produces panels, use it
+            break
+
+    return boxes
 
 
 def fallback_full_page_panel(image: np.ndarray, page_index: int) -> List[Panel]:

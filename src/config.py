@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from typing import List
 
 # Detection thresholds / parameters
-MIN_PANEL_AREA_RATIO: float = 0.02  # discard very small blobs (< 2% of page)
-MIN_PANEL_ASPECT_RATIO: float = 1.1  # avoid near-squares/noisy blobs
+MIN_PANEL_AREA_RATIO: float = 0.01  # discard very small blobs (< 1% of page)
+MIN_PANEL_ASPECT_RATIO: float = 1.0  # allow square panels, avoid extreme shapes
 MORPH_KERNEL_SIZE: int = 15  # kernel size for morphological closing
 
 # Reading order parameters
