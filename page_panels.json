@@ -1,0 +1,26 @@
+{
+  "input_path": "examples\\asterix_test.png",
+  "global_mode": "auto",
+  "pages": [
+    {
+      "page_index": 0,
+      "width": 787,
+      "height": 1019,
+      "mode": "manga",
+      "panels": [
+        {
+          "page_index": 0,
+          "panel_id": 0,
+          "x": 16,
+          "y": 53,
+          "width": 751,
+          "height": 928,
+          "confidence": 1.0,
+          "order_index": 0,
+          "row_index": 0,
+          "col_index": 0
+        }
+      ]
+    }
+  ]
+}
