@@ -1,24 +1,120 @@
 {
   "input_path": "examples\\asterix_test.png",
-  "global_mode": "auto",
+  "global_mode": "comic",
   "pages": [
     {
       "page_index": 0,
       "width": 787,
       "height": 1019,
-      "mode": "manga",
+      "mode": "comic",
       "panels": [
         {
           "page_index": 0,
-          "panel_id": 0,
+          "panel_id": 7,
           "x": 14,
-          "y": 51,
-          "width": 755,
-          "height": 932,
-          "confidence": 1.0,
+          "y": 53,
+          "width": 559,
+          "height": 226,
+          "confidence": 0.9307411313056946,
           "order_index": 0,
           "row_index": 0,
           "col_index": 0
+        },
+        {
+          "page_index": 0,
+          "panel_id": 8,
+          "x": 584,
+          "y": 53,
+          "width": 182,
+          "height": 225,
+          "confidence": 0.9180977940559387,
+          "order_index": 1,
+          "row_index": 0,
+          "col_index": 1
+        },
+        {
+          "page_index": 0,
+          "panel_id": 1,
+          "x": 17,
+          "y": 286,
+          "width": 431,
+          "height": 228,
+          "confidence": 0.9766297340393066,
+          "order_index": 2,
+          "row_index": 1,
+          "col_index": 0
+        },
+        {
+          "page_index": 0,
+          "panel_id": 4,
+          "x": 459,
+          "y": 284,
+          "width": 307,
+          "height": 226,
+          "confidence": 0.9745165109634399,
+          "order_index": 3,
+          "row_index": 1,
+          "col_index": 1
+        },
+        {
+          "page_index": 0,
+          "panel_id": 3,
+          "x": 17,
+          "y": 519,
+          "width": 291,
+          "height": 225,
+          "confidence": 0.9756601452827454,
+          "order_index": 4,
+          "row_index": 2,
+          "col_index": 0
+        },
+        {
+          "page_index": 0,
+          "panel_id": 5,
+          "x": 316,
+          "y": 519,
+          "width": 171,
+          "height": 223,
+          "confidence": 0.9735369682312012,
+          "order_index": 5,
+          "row_index": 2,
+          "col_index": 1
+        },
+        {
+          "page_index": 0,
+          "panel_id": 6,
+          "x": 492,
+          "y": 517,
+          "width": 273,
+          "height": 227,
+          "confidence": 0.9729619026184082,
+          "order_index": 6,
+          "row_index": 2,
+          "col_index": 2
+        },
+        {
+          "page_index": 0,
+          "panel_id": 0,
+          "x": 19,
+          "y": 751,
+          "width": 476,
+          "height": 226,
+          "confidence": 0.9798650741577148,
+          "order_index": 7,
+          "row_index": 3,
+          "col_index": 0
+        },
+        {
+          "page_index": 0,
+          "panel_id": 2,
+          "x": 501,
+          "y": 751,
+          "width": 263,
+          "height": 225,
+          "confidence": 0.9765092730522156,
+          "order_index": 8,
+          "row_index": 3,
+          "col_index": 1
         }
       ]
     }

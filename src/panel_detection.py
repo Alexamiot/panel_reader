@@ -1,16 +1,33 @@
 from __future__ import annotations
 
 from typing import List, Tuple
+import math
+from pathlib import Path
 
 import cv2
 import numpy as np
+from skimage.feature import canny
+from skimage.transform import probabilistic_hough_line
+from skimage.color import rgb2gray
 
 from .config import (
     MIN_PANEL_AREA_RATIO,
-    MORPH_KERNEL_SIZE,
     MIN_PANEL_ASPECT_RATIO,
+    MORPH_KERNEL_SIZE,
     Panel,
 )
+
+# Try to import YOLO dependencies
+try:
+    from ultralytics import YOLO
+    YOLO_AVAILABLE = True
+except ImportError:
+    YOLO_AVAILABLE = False
+
+# Model configuration
+TRAINED_MODEL_REPO = "mosesb/best-comic-panel-detection"
+TRAINED_MODEL_FILE = "best.pt"
+MODEL_URL = f"https://huggingface.co/{TRAINED_MODEL_REPO}/resolve/main/{TRAINED_MODEL_FILE}"
 
 
 def guess_page_mode(image: np.ndarray) -> str:
@@ -29,9 +46,328 @@ def guess_page_mode(image: np.ndarray) -> str:
     return "manga"
 
 
+def detect_panels_yolo(image: np.ndarray, page_index: int) -> List[Panel]:
+    """
+    Detect panels using trained YOLO model for comic panel detection.
+
+    Uses the mosesb/best-comic-panel-detection model from Hugging Face
+    (https://huggingface.co/mosesb/best-comic-panel-detection)
+    which has 98.5% mAP50-95 accuracy on comic panel detection.
+
+    This is a completely local, open-source model with no API requirements.
+
+    Returns:
+        List of Panel instances without reading order set.
+    """
+    if not YOLO_AVAILABLE:
+        return []
+
+    try:
+        # Try to load the trained comic panel detection model
+        model_path = _get_trained_model_path()
+        if model_path and model_path.exists():
+            model = YOLO(str(model_path))
+        else:
+            # Fallback to generic YOLO if trained model not available
+            print("Trained comic panel model not found, using generic YOLO fallback", file=__import__('sys').stderr)
+            return _detect_panels_yolo_fallback(image, page_index)
+
+        # Run inference with optimized settings for comic panels
+        results = model(image, conf=0.3, iou=0.4, max_det=20)  # Lower confidence, higher IoU for comics
+
+        panels = []
+        height, width = image.shape[:2]
+        image_area = float(width * height)
+
+        for result in results:
+            boxes = result.boxes
+            if boxes is not None:
+                for box in boxes:
+                    # Get bounding box coordinates
+                    x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
+                    conf = box.conf[0].cpu().numpy()
+
+                    # Convert to our format
+                    x, y = int(x1), int(y1)
+                    w, h = int(x2 - x1), int(y2 - y1)
+                    area = float(w * h)
+
+                    # For trained comic model, be less restrictive since it's already trained for panels
+                    if area / image_area > 0.01 and area / image_area < 0.95:  # Reasonable size range
+                        if w > 10 and h > 10:  # Minimum size
+                            panels.append(Panel(
+                                page_index=page_index,
+                                panel_id=len(panels),
+                                x=x,
+                                y=y,
+                                width=w,
+                                height=h,
+                                confidence=float(conf),
+                            ))
+
+        # Sort by confidence
+        panels.sort(key=lambda p: p.confidence, reverse=True)
+
+        return panels
+
+    except Exception as e:
+        print(f"YOLO detection failed: {e}, falling back to generic detection", file=__import__('sys').stderr)
+        return _detect_panels_yolo_fallback(image, page_index)
+
+
+def _detect_panels_yolo_fallback(image: np.ndarray, page_index: int) -> List[Panel]:
+    """
+    Fallback YOLO detection using generic object detection.
+    This is less accurate but works without specific training.
+    """
+    try:
+        # Load YOLOv8 model - this will detect general objects
+        model = YOLO('yolov8x.pt')
+
+        # Run inference with very low confidence to catch more objects
+        results = model(image, conf=0.1, iou=0.3)
+
+        panels = []
+        height, width = image.shape[:2]
+        image_area = float(width * height)
+
+        for result in results:
+            boxes = result.boxes
+            if boxes is not None:
+                for box in boxes:
+                    # Get bounding box coordinates
+                    x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
+                    conf = box.conf[0].cpu().numpy()
+                    cls = int(box.cls[0].cpu().numpy())
+
+                    # Convert to our format
+                    x, y = int(x1), int(y1)
+                    w, h = int(x2 - x1), int(y2 - y1)
+                    area = float(w * h)
+
+                    # Filter for objects that might be panels (rectangular, reasonable size)
+                    if _is_potential_panel(x, y, w, h, width, height, area, image_area):
+                        # Lower confidence for non-panel objects
+                        adjusted_conf = conf * 0.5  # Penalize non-panel detections
+                        panels.append(Panel(
+                            page_index=page_index,
+                            panel_id=len(panels),
+                            x=x,
+                            y=y,
+                            width=w,
+                            height=h,
+                            confidence=adjusted_conf,
+                        ))
+
+        # Sort by confidence and take top detections
+        panels.sort(key=lambda p: p.confidence, reverse=True)
+        panels = panels[:10]  # Limit to top 10 potential panels
+
+        return panels
+
+    except Exception as e:
+        print(f"YOLO fallback failed: {e}", file=__import__('sys').stderr)
+        return []
+
+    try:
+        # Load YOLOv8 model (can be upgraded to YOLOv12 if available)
+        model = YOLO('yolov8x.pt')  # Use largest model for best detection
+
+        # Run inference
+        results = model(image, conf=0.3, iou=0.5)  # Lower confidence for panel detection
+
+        panels = []
+        height, width = image.shape[:2]
+        image_area = float(width * height)
+
+        for result in results:
+            boxes = result.boxes
+            if boxes is not None:
+                for box in boxes:
+                    # Get bounding box coordinates
+                    x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
+                    conf = box.conf[0].cpu().numpy()
+
+                    # Convert to our format
+                    x, y = int(x1), int(y1)
+                    w, h = int(x2 - x1), int(y2 - y1)
+                    area = float(w * h)
+
+                    # Filter detections that could be panels
+                    if _is_potential_panel(x, y, w, h, width, height, area, image_area):
+                        panels.append(Panel(
+                            page_index=page_index,
+                            panel_id=len(panels),
+                            x=x,
+                            y=y,
+                            width=w,
+                            height=h,
+                            confidence=float(conf),
+                        ))
+
+        # If YOLO found panels, refine them
+        if panels:
+            panels = _refine_yolo_panels(panels, image)
+
+        return panels
+
+    except Exception as e:
+        print(f"YOLO detection failed: {e}", file=__import__('sys').stderr)
+        return []
+
+
+def _is_potential_panel(x: int, y: int, w: int, h: int, img_w: int, img_h: int, area: float, img_area: float) -> bool:
+    """Check if a detected bounding box could be a comic panel."""
+    # Size constraints
+    if area / img_area < 0.05:  # Too small
+        return False
+    if area / img_area > 0.9:  # Too large (probably whole image)
+        return False
+
+    # Aspect ratio constraints (panels are usually rectangular)
+    aspect_ratio = max(w, h) / (min(w, h) + 1e-6)
+    if aspect_ratio > 6.0:  # Too extreme aspect ratio
+        return False
+
+    # Position constraints (panels shouldn't be too close to edges in a way that suggests they're not panels)
+    margin = 0.05  # 5% margin
+    if x < img_w * margin and y < img_h * margin and (x + w) > img_w * (1 - margin) and (y + h) > img_h * (1 - margin):
+        return False  # Probably the whole image
+
+    return True
+
+
+def _refine_yolo_panels(panels: List[Panel], image: np.ndarray) -> List[Panel]:
+    """Refine YOLO-detected panels using image processing."""
+    refined_panels = []
+
+    for panel in panels:
+        # Extract panel region
+        panel_img = image[panel.y:panel.y+panel.height, panel.x:panel.x+panel.width]
+
+        # Try to refine the bounding box using edge detection
+        refined_box = _refine_panel_bbox(panel_img, panel.x, panel.y)
+
+        if refined_box:
+            x, y, w, h = refined_box
+            refined_panels.append(Panel(
+                page_index=panel.page_index,
+                panel_id=len(refined_panels),
+                x=x,
+                y=y,
+                width=w,
+                height=h,
+                confidence=panel.confidence,
+            ))
+        else:
+            refined_panels.append(panel)
+
+    return refined_panels
+
+
+def _refine_panel_bbox(panel_img: np.ndarray, offset_x: int, offset_y: int) -> Tuple[int, int, int, int] | None:
+    """Refine panel bounding box using edge detection."""
+    if panel_img.size == 0:
+        return None
+
+    # Convert to grayscale
+    gray = cv2.cvtColor(panel_img, cv2.COLOR_BGR2GRAY)
+
+    # Edge detection
+    edges = cv2.Canny(gray, 50, 150)
+
+    # Find contours
+    contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    if not contours:
+        return None
+
+    # Find the largest contour (likely the panel border)
+    largest_contour = max(contours, key=cv2.contourArea)
+    x, y, w, h = cv2.boundingRect(largest_contour)
+
+    # Add offset back
+    return (offset_x + x, offset_y + y, w, h)
+
+
+def detect_panels_line_based(image: np.ndarray, page_index: int) -> List[Panel]:
+    """
+    Detect panels using line-based segmentation (ComicPanelSegmentation approach).
+
+    This method:
+    1. Uses Canny edge detection to find all edges
+    2. Applies Probabilistic Hough Transform to detect straight lines
+    3. Filters and merges lines to identify panel borders
+    4. Extracts panels based on cutting lines
+
+    Returns:
+        List of Panel instances without reading order set.
+    """
+    height, width = image.shape[:2]
+    image_area = float(width * height)
+
+    # Convert to grayscale for edge detection
+    grayscale = rgb2gray(image)
+
+    # Canny edge detection
+    edges = canny(grayscale)
+
+    # Probabilistic Hough Transform to detect lines
+    # Parameters tuned for comic panel detection
+    lines = probabilistic_hough_line(edges, threshold=70, line_length=60, line_gap=1)
+
+    # Filter lines to keep only horizontal and vertical (orthogonal) lines
+    segment_lines = []
+    for line in lines:
+        line_angle = _calculate_line_angle(line)
+        if (abs(line_angle - 90) <= 0) or (abs(line_angle - 0) <= 0):  # horizontal or vertical
+            segment_lines.append(line)
+
+    if not segment_lines:
+        return []
+
+    # Merge collinear lines
+    merged_lines = _merge_collinear_lines(segment_lines, width, height)
+
+    # Filter lines by length and position to get cutting lines
+    cutting_lines = _filter_cutting_lines(merged_lines, width, height)
+
+    # Extract panels from cutting lines
+    panels = _extract_panels_from_lines(image, cutting_lines, page_index, image_area)
+
+    return panels
+
+
 def detect_panels(image: np.ndarray, page_index: int) -> List[Panel]:
     """
-    Detect panel regions on a single page image using improved classical CV.
+    Detect panel regions using multiple approaches.
+
+    Priority order:
+    1. YOLO-based detection (deep learning approach)
+    2. Line-based detection (ComicPanelSegmentation approach)
+    3. Threshold-based detection (improved classical CV)
+    4. Grid-based fallback
+
+    Returns:
+        List of Panel instances without reading order set.
+    """
+    # Try YOLO detection first (deep learning approach)
+    yolo_panels = detect_panels_yolo(image, page_index)
+    if yolo_panels:
+        return yolo_panels
+
+    # Try line-based detection (ComicPanelSegmentation approach)
+    line_based_panels = detect_panels_line_based(image, page_index)
+    if line_based_panels:
+        return line_based_panels
+
+    # Fall back to threshold-based detection
+    return detect_panels_threshold_based(image, page_index)
+
+
+def detect_panels_threshold_based(image: np.ndarray, page_index: int) -> List[Panel]:
+    """
+    Detect panel regions using threshold-based classical CV.
 
     Steps:
     - Grayscale conversion
@@ -219,6 +555,267 @@ def _grid_based_detection(width: int, height: int, image_area: float) -> List[Tu
             break
 
     return boxes
+
+
+def _calculate_line_angle(line) -> float:
+    """Calculate the angle of a line in degrees."""
+    p0, p1 = line
+    x0, y0 = p0
+    x1, y1 = p1
+    if x1 - x0 == 0:  # vertical line
+        angle_rad = np.arctan(np.inf)
+    else:
+        angle_rad = np.arctan((y1 - y0) / (x1 - x0))
+    angle = angle_rad * 180 / math.pi
+    return angle
+
+
+def _merge_collinear_lines(lines: List, width: int, height: int) -> List:
+    """Merge collinear lines that are close together."""
+    merged_lines = lines.copy()
+
+    # Merge horizontal lines
+    horizontal_lines = [line for line in merged_lines if _calculate_line_angle(line) < 45]
+    merged_horizontal = _merge_parallel_lines(horizontal_lines, 1, width)  # orientation=1 for horizontal
+
+    # Merge vertical lines
+    vertical_lines = [line for line in merged_lines if _calculate_line_angle(line) > 45]
+    merged_vertical = _merge_parallel_lines(vertical_lines, 0, height)  # orientation=0 for vertical
+
+    return merged_horizontal + merged_vertical
+
+
+def _merge_parallel_lines(lines: List, orientation: int, max_distance: int) -> List:
+    """Merge parallel lines that are close together."""
+    if not lines:
+        return []
+
+    merged = []
+    lines_copy = lines.copy()
+
+    while lines_copy:
+        base_line = lines_copy.pop(0)
+        to_merge = [base_line]
+
+        remaining = []
+        for other_line in lines_copy:
+            if _lines_are_collinear(base_line, other_line, orientation):
+                merged_line = _merge_two_lines(base_line, other_line, orientation, max_distance)
+                if merged_line != base_line:
+                    to_merge.append(other_line)
+                    base_line = merged_line
+                else:
+                    remaining.append(other_line)
+            else:
+                remaining.append(other_line)
+
+        lines_copy = remaining
+        merged.append(base_line)
+
+    return merged
+
+
+def _lines_are_collinear(line1, line2, orientation: int) -> bool:
+    """Check if two lines are collinear."""
+    (p1r, p1c), (p2r, p2c) = line1
+    (par, pac), (pbr, pbc) = line2
+
+    if orientation:  # horizontal
+        return (p1r == par) and (p2r == pbr)
+    else:  # vertical
+        return (p1c == pac) and (p2c == pbc)
+
+
+def _merge_two_lines(line1, line2, orientation: int, distance: int):
+    """Merge two collinear lines if they are close enough."""
+    # Extract points
+    points = []
+    points.extend([line1[0], line1[1], line2[0], line2[1]])
+
+    # Sort by appropriate coordinate
+    if orientation:  # horizontal, sort by column
+        points.sort(key=lambda p: p[1])
+    else:  # vertical, sort by row
+        points.sort(key=lambda p: p[0])
+
+    # Check if lines are close enough to merge
+    if orientation:  # horizontal
+        gap = points[2][1] - points[1][1]  # gap between inner points
+        if gap <= distance:
+            return (points[0], points[3])  # return outer points
+    else:  # vertical
+        gap = points[2][0] - points[1][0]  # gap between inner points
+        if gap <= distance:
+            return (points[0], points[3])  # return outer points
+
+    return line1  # no merge
+
+
+def _filter_cutting_lines(lines: List, width: int, height: int) -> List:
+    """Filter lines to get cutting lines (panel borders)."""
+    cutting_lines = []
+
+    # Dynamic parameters based on image size
+    width_border = int(0.1 * width)  # 10% border
+    height_border = int(0.09 * height)  # 9% border
+    hor_line_length = int(0.4 * width)  # 40% of width
+    ver_line_length = int(0.22 * height)  # 22% of height
+
+    for line in lines:
+        angle = _calculate_line_angle(line)
+        line_length = _line_length(line)
+
+        # Filter by angle and length
+        if ((angle < 45 and line_length >= hor_line_length) or
+            (angle > 45 and line_length >= ver_line_length)):
+
+            # Filter by position (avoid borders)
+            p0, p1 = line
+            if angle < 45:  # horizontal
+                if height_border <= p0[0] <= height - height_border:
+                    cutting_lines.append(line)
+            else:  # vertical
+                if width_border <= p0[1] <= width - width_border:
+                    cutting_lines.append(line)
+
+    return cutting_lines
+
+
+def _line_length(line) -> float:
+    """Calculate the length of a line."""
+    (a, b), (c, d) = line
+    return max(abs(a - c), abs(b - d))
+
+
+def _extract_panels_from_lines(image: np.ndarray, cutting_lines: List, page_index: int, image_area: float) -> List[Panel]:
+    """Extract panels from cutting lines."""
+    height, width = image.shape[:2]
+
+    # Separate horizontal and vertical cutting lines
+    horizontal_lines = []
+    vertical_lines = []
+
+    for line in cutting_lines:
+        angle = _calculate_line_angle(line)
+        if angle < 45:  # horizontal
+            p0, p1 = line
+            horizontal_lines.append(p0[0])  # y-coordinate
+        else:  # vertical
+            p0, p1 = line
+            vertical_lines.append((p0[1], min(p0[0], p1[0]), max(p0[0], p1[0])))  # (x, y_min, y_max)
+
+    # Sort and deduplicate
+    horizontal_lines = sorted(list(set(horizontal_lines)))
+    vertical_lines.sort(key=lambda x: x[0])
+
+    # Add image boundaries
+    horizontal_lines.insert(0, 0)
+    horizontal_lines.append(height - 1)
+
+    panels = []
+
+    # Extract panels row by row
+    for i in range(len(horizontal_lines) - 1):
+        y1, y2 = horizontal_lines[i], horizontal_lines[i + 1]
+
+        # Find vertical cuts for this row
+        vertical_cuts = _get_vertical_cuts(y1, y2, vertical_lines)
+        vertical_cuts.insert(0, 0)
+        vertical_cuts.append(width - 1)
+
+        # Extract panels in this row
+        for j in range(len(vertical_cuts) - 1):
+            x1, x2 = vertical_cuts[j], vertical_cuts[j + 1]
+
+            # Create panel
+            panel_width = x2 - x1
+            panel_height = y2 - y1
+            area = panel_width * panel_height
+
+            # Basic filtering
+            if area / image_area < 0.01:  # too small
+                continue
+            if panel_width < 20 or panel_height < 20:  # too thin
+                continue
+
+            confidence = min(1.0, area / image_area * 2.0)
+
+            panel = Panel(
+                page_index=page_index,
+                panel_id=len(panels),
+                x=x1,
+                y=y1,
+                width=panel_width,
+                height=panel_height,
+                confidence=confidence,
+            )
+            panels.append(panel)
+
+    return panels
+
+
+def _get_vertical_cuts(y1: int, y2: int, vertical_lines: List) -> List[int]:
+    """Get vertical cutting positions for a given row."""
+    cuts = []
+    for x, y_min, y_max in vertical_lines:
+        # Check if this vertical line spans the current row
+        if y_min <= y1 and y_max >= y2:
+            cuts.append(x)
+    return sorted(list(set(cuts)))
+
+
+def _get_trained_model_path() -> Path | None:
+    """
+    Get the path to the trained comic panel detection model.
+    Downloads the model if it doesn't exist locally.
+
+    Returns:
+        Path to the model file, or None if download fails.
+    """
+    try:
+        from pathlib import Path
+        import urllib.request
+        import json
+
+        models_dir = Path(__file__).parent.parent / "models"
+        models_dir.mkdir(exist_ok=True)
+
+        model_path = models_dir / TRAINED_MODEL_FILE
+
+        if model_path.exists():
+            return model_path
+
+        # Download the model from Hugging Face
+        print("Downloading trained comic panel detection model...", file=__import__('sys').stderr)
+
+        # Get the model URL from Hugging Face API
+        api_url = f"https://huggingface.co/api/models/{TRAINED_MODEL_REPO}"
+        try:
+            with urllib.request.urlopen(api_url) as response:
+                repo_info = json.loads(response.read().decode())
+        except:
+            print("Failed to fetch model info from Hugging Face", file=__import__('sys').stderr)
+            return None
+
+        # Download the model file
+        try:
+            print(f"Downloading from {MODEL_URL}...", file=__import__('sys').stderr)
+            with urllib.request.urlopen(MODEL_URL) as response:
+                with open(model_path, 'wb') as f:
+                    f.write(response.read())
+
+            print(f"✓ Downloaded trained comic panel model to {model_path}", file=__import__('sys').stderr)
+            print("Model: YOLOv12x trained on comic panels (98.5% mAP50-95)", file=__import__('sys').stderr)
+            return model_path
+
+        except Exception as e:
+            print(f"Failed to download model: {e}", file=__import__('sys').stderr)
+            print("Will fall back to generic YOLO detection", file=__import__('sys').stderr)
+            return None
+
+    except Exception as e:
+        print(f"Model setup failed: {e}", file=__import__('sys').stderr)
+        return None
 
 
 def fallback_full_page_panel(image: np.ndarray, page_index: int) -> List[Panel]:

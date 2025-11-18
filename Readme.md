@@ -8,11 +8,14 @@ The tool supports:
 - Multi-page PDFs (via PyMuPDF)
 
 **Panel Detection Algorithm:**
-- Uses adaptive thresholding for better local contrast handling
-- Combines edge detection with morphological operations
-- Filters contours by rectangularity to identify panel-like regions
-- Includes fallback methods using line detection and grid-based approaches
-- No deep learning required; purely classical computer vision (OpenCV)
+- **Primary**: `mosesb/best-comic-panel-detection` YOLOv12x model (98.5% mAP50-95)
+- **Fallback 1**: YOLOv8 general object detection with panel filtering
+- **Fallback 2**: Line-based detection using Canny edges + Hough transform
+- **Fallback 3**: Adaptive thresholding with morphological operations
+- **Fallback 4**: Grid-based panel division for complex layouts
+- **Completely offline** - no API keys or internet required after initial setup
+- YOLO model can be fine-tuned on comic-specific datasets for better accuracy
+- For custom training, use datasets like the one from the YOLOv12 Comic Panel Detection repository
 
 ---
 
@@ -43,6 +46,28 @@ source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 pip install --upgrade pip
 pip install -r requirements.txt
 
+# Setup models (recommended for best results)
+python setup_yolo.py
+```
+
+**Note**: Large model files (~400MB) are automatically excluded from git via `.gitignore`.
+
+### Model Setup
+
+For **best comic panel detection results**, download the trained model:
+
+```bash
+python setup_yolo.py
+```
+
+This automatically downloads the **mosesb/best-comic-panel-detection** model with **98.5% mAP50-95** accuracy!
+
+- **Completely offline** - no API keys or internet required after setup
+- **Open source and free** - hosted on Hugging Face
+- **High accuracy**: 98.5% mAP50-95 on comic panel detection
+- **Architecture**: YOLOv12x (state-of-the-art object detection)
+- **Training data**: 234 labeled comic images
+- **Model size**: ~200MB (automatically excluded from git)
 
 ## USAGE
 
