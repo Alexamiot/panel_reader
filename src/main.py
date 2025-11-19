@@ -13,6 +13,7 @@ from . import io_utils
 from . import panel_detection
 from . import reading_order
 from . import viewer
+from . import mobile_viewer
 
 
 def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
@@ -46,6 +47,11 @@ def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
         "--viewer",
         action="store_true",
         help="Open interactive viewer after JSON generation.",
+    )
+    parser.add_argument(
+        "--mobile",
+        action="store_true",
+        help="Open interactive mobile simulator viewer.",
     )
     parser.add_argument(
         "--debug-overlays",
@@ -160,7 +166,14 @@ def main(argv: List[str] | None = None) -> int:
     print(f"[INFO] JSON written to {output_path}")
     print(f"[INFO] Overlay images with panel numbers saved to {output_path.parent / 'overlays'}")
 
-    if args.viewer:
+    if args.mobile:
+        print("[INFO] Launching mobile viewer...")
+        print("[INFO] Controls: Left/Right Arrow or On-screen buttons.")
+        mobile_viewer.run_mobile_viewer(
+            page_image_map=page_image_map,
+            pages=page_results,
+        )
+    elif args.viewer:
         print("[INFO] Launching viewer. Press 'n'/'p' or arrow keys to navigate, 'q' to quit.")
         viewer.run_viewer(
             page_image_map=page_image_map,

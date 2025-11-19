@@ -71,7 +71,7 @@ This automatically downloads the **mosesb/best-comic-panel-detection** model wit
 
 ## USAGE
 
-python -m src.main --input ./examples/asterix_test.png --mode auto --output page_panels.json
+python -m src.main --input ./examples/asterix_test.png --mode comic --output page_panels.json
 
 This will:
 - Generate a JSON file with panel detection results
